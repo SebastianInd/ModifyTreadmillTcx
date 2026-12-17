@@ -157,6 +157,52 @@ function parseTCX(xmlString) {
   }
 }
 
+// Reconstruct missing Track element with synthetic trackpoints
+function reconstructMissingTrack(lap, currentSpeed, distance, totalTime) {
+  // Create a synthetic Track element with minimal trackpoints
+  const track = tcxDoc.createElementNS(NS.tcx, "Track");
+  
+  // Create start trackpoint (at distance 0)
+  const startTrackpoint = tcxDoc.createElementNS(NS.tcx, "Trackpoint");
+  const startTime = tcxDoc.createElementNS(NS.tcx, "Time");
+  startTime.textContent = new Date().toISOString();
+  const startDistance = tcxDoc.createElementNS(NS.tcx, "DistanceMeters");
+  startDistance.textContent = "0";
+  startTrackpoint.appendChild(startTime);
+  startTrackpoint.appendChild(startDistance);
+  
+  // Add speed extension to start trackpoint
+  const startExt = tcxDoc.createElementNS(NS.tcx, "Extensions");
+  const startTPX = tcxDoc.createElementNS(NS.tpx, "TPX");
+  const startSpeed = tcxDoc.createElementNS(NS.tpx, "Speed");
+  startSpeed.textContent = "0";
+  startTPX.appendChild(startSpeed);
+  startExt.appendChild(startTPX);
+  startTrackpoint.appendChild(startExt);
+  track.appendChild(startTrackpoint);
+  
+  // Create end trackpoint (at full distance)
+  const endTrackpoint = tcxDoc.createElementNS(NS.tcx, "Trackpoint");
+  const endTime = tcxDoc.createElementNS(NS.tcx, "Time");
+  endTime.textContent = new Date().toISOString();
+  const endDistance = tcxDoc.createElementNS(NS.tcx, "DistanceMeters");
+  endDistance.textContent = distance.toString();
+  endTrackpoint.appendChild(endTime);
+  endTrackpoint.appendChild(endDistance);
+  
+  // Add speed extension to end trackpoint
+  const endExt = tcxDoc.createElementNS(NS.tcx, "Extensions");
+  const endTPX = tcxDoc.createElementNS(NS.tpx, "TPX");
+  const endSpeed = tcxDoc.createElementNS(NS.tpx, "Speed");
+  endSpeed.textContent = (currentSpeed / 3.6).toString(); // Convert km/h to m/s
+  endTPX.appendChild(endSpeed);
+  endExt.appendChild(endTPX);
+  endTrackpoint.appendChild(endExt);
+  track.appendChild(endTrackpoint);
+  
+  return track;
+}
+
 // Extract lap data from TCX
 function extractLapData() {
   lapData = [];
@@ -196,13 +242,14 @@ function extractLapData() {
       const currentSpeed = (distance / totalTime) * 3.6;
 
       // Get first trackpoint to extract current speed from extensions
-      const track = lap.getElementsByTagNameNS(NS.tcx, "Track")[0];
+      let track = lap.getElementsByTagNameNS(NS.tcx, "Track")[0];
       
       let speedFromExtension = currentSpeed;
       let currentIncline = 0;
 
+      // If Track is missing, reconstruct synthetic trackpoints from lap data
       if (!track) {
-        throw new Error(`Lap ${i + 1}: Missing Track element`);
+        track = reconstructMissingTrack(lap, currentSpeed, distance, totalTime);
       }
 
       const trackpoints = track.getElementsByTagNameNS(NS.tcx, "Trackpoint");
