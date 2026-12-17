@@ -11,6 +11,62 @@ const NS = {
   tpx: "http://www.garmin.com/xmlschemas/ActivityExtension/v2",
 };
 
+// Error message display
+function showErrorMessage(title, message) {
+  // Reset app to allow user to upload a new file
+  document.getElementById("uploadSection").classList.remove("hidden");
+  document.getElementById("mainContent").classList.add("hidden");
+  document.getElementById("fileInput").value = "";
+  
+  // Show error dialog with detailed message and support contact
+  const errorHTML = `
+    <div style="text-align: left; margin: 20px 0;">
+      <p><strong>❌ ${title}</strong></p>
+      <p style="margin: 15px 0; font-size: 14px;">${message}</p>
+      <p style="margin: 15px 0; color: #666; font-size: 13px; line-height: 1.6;">
+        <strong>What can you do?</strong><br>
+        • Try uploading a different TCX file<br>
+        • If the issue persists, please reach out to me on Instagram for support
+      </p>
+      <a href="https://www.instagram.com/sebastian.inderst/" target="_blank" style="
+        display: inline-block;
+        background-color: #E1306C;
+        color: white;
+        padding: 10px 20px;
+        border-radius: 5px;
+        text-decoration: none;
+        font-weight: bold;
+        margin-top: 10px;
+      ">📱 DM me on Instagram</a>
+    </div>
+  `;
+  
+  alert(`${title}\n\n${message}\n\n📱 Having trouble? DM me on Instagram: https://www.instagram.com/sebastian.inderst/`);
+}
+
+function resetApp() {
+  document.getElementById("uploadSection").classList.remove("hidden");
+  document.getElementById("mainContent").classList.add("hidden");
+  document.getElementById("fileInput").value = "";
+  tcxDoc = null;
+  lapData = [];
+  originalFileName = "";
+
+  document.getElementById("totalTimeValue").textContent = "-";
+  document.getElementById("avgSpeedValue").textContent = "-";
+  document.getElementById("totalDistanceValue").textContent = "-";
+  document.getElementById("totalClimbValue").textContent = "-";
+
+  if (altitudeChart) {
+    altitudeChart.destroy();
+    altitudeChart = null;
+  }
+  if (speedChart) {
+    speedChart.destroy();
+    speedChart = null;
+  }
+}
+
 // Initialize app
 document.addEventListener("DOMContentLoaded", () => {
   const fileInput = document.getElementById("fileInput");
@@ -74,21 +130,31 @@ function handleFile(file) {
 
 // Parse TCX file
 function parseTCX(xmlString) {
-  const parser = new DOMParser();
-  tcxDoc = parser.parseFromString(xmlString, "text/xml");
+  try {
+    const parser = new DOMParser();
+    tcxDoc = parser.parseFromString(xmlString, "text/xml");
 
-  // Check for parsing errors
-  const parserError = tcxDoc.querySelector("parsererror");
-  if (parserError) {
-    alert("Error parsing TCX file. Please ensure it is a valid TCX file.");
-    return;
+    // Check for parsing errors
+    const parserError = tcxDoc.querySelector("parsererror");
+    if (parserError) {
+      showErrorMessage(
+        "Invalid TCX Format",
+        "The file is not a valid XML/TCX file."
+      );
+      return;
+    }
+
+    extractLapData();
+    displayMainContent();
+    populateTable();
+    updateCharts();
+    updateSummary();
+  } catch (error) {
+    showErrorMessage(
+      "Unexpected Error",
+      `An unexpected error occurred while processing your file: ${error.message}`
+    );
   }
-
-  extractLapData();
-  displayMainContent();
-  populateTable();
-  updateCharts();
-  updateSummary();
 }
 
 // Extract lap data from TCX
@@ -97,67 +163,93 @@ function extractLapData() {
   const laps = tcxDoc.getElementsByTagNameNS(NS.tcx, "Lap");
 
   for (let i = 0; i < laps.length; i++) {
-    const lap = laps[i];
+    try {
+      const lap = laps[i];
 
-    // Get total time
-    const timeElement = lap.getElementsByTagNameNS(
-      NS.tcx,
-      "TotalTimeSeconds",
-    )[0];
-    const totalTime = parseFloat(timeElement.textContent);
-
-    // Get distance
-    const distanceElement = lap.getElementsByTagNameNS(
-      NS.tcx,
-      "DistanceMeters",
-    )[0];
-    const distance = parseFloat(distanceElement.textContent);
-
-    // Calculate current speed (m/s to km/h)
-    const currentSpeed = (distance / totalTime) * 3.6;
-
-    // Get first trackpoint to extract current speed from extensions
-    const track = lap.getElementsByTagNameNS(NS.tcx, "Track")[0];
-    const trackpoints = track.getElementsByTagNameNS(NS.tcx, "Trackpoint");
-
-    let speedFromExtension = currentSpeed;
-    if (trackpoints.length > 0) {
-      const firstTrackpoint = trackpoints[0];
-      const speedElement = firstTrackpoint.getElementsByTagNameNS(
-        NS.tpx,
-        "Speed",
-      )[0];
-      if (speedElement) {
-        speedFromExtension = parseFloat(speedElement.textContent) * 3.6; // m/s to km/h
-      }
-    }
-
-    // Calculate current incline (assume 0 if no altitude data)
-    let currentIncline = 0;
-    if (trackpoints.length > 1) {
-      const firstAlt = trackpoints[0].getElementsByTagNameNS(
+      // Get total time
+      const timeElement = lap.getElementsByTagNameNS(
         NS.tcx,
-        "AltitudeMeters",
+        "TotalTimeSeconds",
       )[0];
-      const lastAlt = trackpoints[
-        trackpoints.length - 1
-      ].getElementsByTagNameNS(NS.tcx, "AltitudeMeters")[0];
-
-      if (firstAlt && lastAlt) {
-        const altChange =
-          parseFloat(lastAlt.textContent) - parseFloat(firstAlt.textContent);
-        currentIncline = (altChange / distance) * 100;
+      if (!timeElement) {
+        throw new Error(`Lap ${i + 1}: Missing TotalTimeSeconds element`);
       }
-    }
+      const totalTime = parseFloat(timeElement.textContent);
+      if (isNaN(totalTime)) {
+        throw new Error(`Lap ${i + 1}: Invalid TotalTimeSeconds value`);
+      }
 
-    lapData.push({
-      lapNumber: i + 1,
-      totalTime: totalTime,
-      currentSpeed: currentSpeed,
-      currentIncline: currentIncline,
-      newSpeed: currentSpeed,
-      newIncline: currentIncline,
-    });
+      // Get distance
+      const distanceElement = lap.getElementsByTagNameNS(
+        NS.tcx,
+        "DistanceMeters",
+      )[0];
+      if (!distanceElement) {
+        throw new Error(`Lap ${i + 1}: Missing DistanceMeters element`);
+      }
+      const distance = parseFloat(distanceElement.textContent);
+      if (isNaN(distance)) {
+        throw new Error(`Lap ${i + 1}: Invalid DistanceMeters value`);
+      }
+
+      // Calculate current speed (m/s to km/h)
+      const currentSpeed = (distance / totalTime) * 3.6;
+
+      // Get first trackpoint to extract current speed from extensions
+      const track = lap.getElementsByTagNameNS(NS.tcx, "Track")[0];
+      
+      let speedFromExtension = currentSpeed;
+      let currentIncline = 0;
+
+      if (!track) {
+        throw new Error(`Lap ${i + 1}: Missing Track element`);
+      }
+
+      const trackpoints = track.getElementsByTagNameNS(NS.tcx, "Trackpoint");
+      
+      if (trackpoints.length === 0) {
+        throw new Error(`Lap ${i + 1}: No trackpoints found in track`);
+      }
+
+      if (trackpoints.length > 0) {
+        const firstTrackpoint = trackpoints[0];
+        const speedElement = firstTrackpoint.getElementsByTagNameNS(
+          NS.tpx,
+          "Speed",
+        )[0];
+        if (speedElement) {
+          speedFromExtension = parseFloat(speedElement.textContent) * 3.6; // m/s to km/h
+        }
+      }
+
+      // Calculate current incline (assume 0 if no altitude data)
+      if (trackpoints.length > 1) {
+        const firstAlt = trackpoints[0].getElementsByTagNameNS(
+          NS.tcx,
+          "AltitudeMeters",
+        )[0];
+        const lastAlt = trackpoints[
+          trackpoints.length - 1
+        ].getElementsByTagNameNS(NS.tcx, "AltitudeMeters")[0];
+
+        if (firstAlt && lastAlt) {
+          const altChange =
+            parseFloat(lastAlt.textContent) - parseFloat(firstAlt.textContent);
+          currentIncline = (altChange / distance) * 100;
+        }
+      }
+
+      lapData.push({
+        lapNumber: i + 1,
+        totalTime: totalTime,
+        currentSpeed: currentSpeed,
+        currentIncline: currentIncline,
+        newSpeed: currentSpeed,
+        newIncline: currentIncline,
+      });
+    } catch (error) {
+      throw new Error(`Error processing lap ${i + 1}: ${error.message}`);
+    }
   }
 }
 
@@ -713,32 +805,6 @@ function getCurrentCumulativeAltitude(lapIndex) {
   )[0];
   return altitudeElement ? parseFloat(altitudeElement.textContent) : 0;
 }
-
-// Reset app
-function resetApp() {
-  document.getElementById("uploadSection").classList.remove("hidden");
-  document.getElementById("mainContent").classList.add("hidden");
-  document.getElementById("fileInput").value = "";
-  tcxDoc = null;
-  lapData = [];
-  originalFileName = "";
-
-  document.getElementById("totalTimeValue").textContent = "-";
-  document.getElementById("avgSpeedValue").textContent = "-";
-  document.getElementById("totalDistanceValue").textContent = "-";
-  document.getElementById("totalClimbValue").textContent = "-";
-
-  if (altitudeChart) {
-    altitudeChart.destroy();
-    altitudeChart = null;
-  }
-  if (speedChart) {
-    speedChart.destroy();
-    speedChart = null;
-  }
-}
-
-// ... (existing reset logic)
 
 // Bulk Edit Functions
 function toggleBulkEdit() {
